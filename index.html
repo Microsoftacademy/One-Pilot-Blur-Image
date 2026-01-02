@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pro AI Blur Tool</title>
+    <style>
+        /* --- PRO WHITE UI STYLING --- */
+        :root {
+            --primary: #2563eb;
+            --primary-hover: #1d4ed8;
+            --bg: #f8fafc;
+            --surface: #ffffff;
+            --text: #1e293b;
+            --border: #e2e8f0;
+            --shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+        }
+
+        body {
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        /* Header & Controls */
+        .toolbar {
+            background: var(--surface);
+            padding: 15px 25px;
+            border-radius: 16px;
+            box-shadow: var(--shadow);
+            display: flex;
+            gap: 15px;
+            align-items: center;
+            flex-wrap: wrap;
+            margin-bottom: 20px;
+            border: 1px solid var(--border);
+            z-index: 10;
+        }
+
+        h2 { margin: 0; font-weight: 700; font-size: 1.2rem; margin-right: 20px; color: var(--primary); }
+
+        /* Buttons */
+        .btn {
+            background-color: var(--surface);
+            border: 1px solid var(--border);
+            color: var(--text);
+            padding: 10px 20px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 0.9rem;
+            transition: all 0.2s ease;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .btn:hover {
+            background-color: #f1f5f9;
+            transform: translateY(-1px);
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+
+        .btn-primary {
+            background-color: var(--primary);
+            color: white;
+            border: none;
+        }
+
+        .btn-primary:hover {
+            background-color: var(--primary-hover);
+        }
+
+        .btn-danger {
+            color: #ef4444;
+            border-color: #fee2e2;
+        }
+        .btn-danger:hover { background-color: #fef2f2; }
+
+        input[type="file"] { display: none; }
+
+        /* Sliders */
+        .slider-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 0.9rem;
+        }
+        
+        input[type="range"] {
+            cursor: pointer;
+            accent-color: var(--primary);
+        }
+
+        /* Canvas Workspace */
+        .workspace {
+            position: relative;
+            background: var(--surface);
+            border-radius: 12px;
+            box-shadow: var(--shadow);
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            border: 1px solid var(--border);
+            max-width: 100%;
+            max-height: 80vh;
+        }
+
+        canvas {
+            max-width: 100%;
+            max-height: 80vh;
+            cursor: crosshair;
+        }
+
+        /* Empty State */
+        .placeholder {
+            padding: 50px;
+            text-align: center;
+            color: #94a3b8;
+        }
+
+    </style>
+</head>
+<body>
+
+    <!-- Toolbar -->
+    <div class="toolbar">
+        <h2>AI Blur Tool</h2>
+        
+        <label class="btn">
+            📂 Upload Image
+            <input type="file" id="uploadInput" accept="image/*">
+        </label>
+
+        <button class="btn" id="addBlurBtn" disabled>➕ Add Blur Area</button>
+        
+        <div class="slider-group">
+            <label>Intensity:</label>
+            <input type="range" id="blurRange" min="1" max="50" value="15" disabled>
+        </div>
+
+        <button class="btn btn-danger" id="deleteBtn" disabled>🗑 Remove</button>
+        
+        <button class="btn btn-primary" id="downloadBtn" disabled>⬇ Download</button>
+    </div>
+
+    <!-- Workspace -->
+    <div class="workspace" id="workspace">
+        <div class="placeholder" id="placeholder">
+            Upload an image to start editing.<br>
+            Supports drag & drop and multiple blur areas.
+        </div>
+        <canvas id="canvas"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const uploadInput = document.getElementById('uploadInput');
+        const addBlurBtn = document.getElementById('addBlurBtn');
+        const blurRange = document.getElementById('blurRange');
+        const deleteBtn = document.getElementById('deleteBtn');
+        const downloadBtn = document.getElementById('downloadBtn');
+        const placeholder = document.getElementById('placeholder');
+
+        let img = new Image();
+        let boxes = []; // Stores all blur areas: {x, y, w, h, blurAmount}
+        let activeBoxIndex = -1;
+        let isDragging = false;
+        let dragAction = null; // 'move', 'resize-tl', 'resize-tr', etc.
+        let startX, startY;
+        let initialBox = {};
+
+        // Resize handle size
+        const HANDLE_SIZE = 15; 
+
+        // --- 1. Image Loading ---
+        uploadInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                img.onload = () => {
+                    // Reset
+                    boxes = [];
+                    activeBoxIndex = -1;
+                    canvas.width = img.width;
+                    canvas.height = img.height;
+                    
+                    // Initial Default Blur Box
+                    boxes.push({
+                        x: img.width * 0.3,
+                        y: img.height * 0.3,
+                        w: img.width * 0.4,
+                        h: img.height * 0.4,
+                        blurAmount: 15
+                    });
+                    activeBoxIndex = 0;
+
+                    enableControls();
+                    draw();
+                }
+                img.src = event.target.result;
+            }
+            reader.readAsDataURL(file);
+        });
+
+        function enableControls() {
+            placeholder.style.display = 'none';
+            canvas.style.display = 'block';
+            addBlurBtn.disabled = false;
+            blurRange.disabled = false;
+            deleteBtn.disabled = false;
+            downloadBtn.disabled = false;
+            updateSlider();
+        }
+
+        // --- 2. Add/Remove Boxes ---
+        addBlurBtn.addEventListener('click', () => {
+            const newBox = {
+                x: canvas.width / 2 - 100,
+                y: canvas.height / 2 - 100,
+                w: 200,
+                h: 200,
+                blurAmount: 15
+            };
+            boxes.push(newBox);
+            activeBoxIndex = boxes.length - 1;
+            updateSlider();
+            draw();
+        });
+
+        deleteBtn.addEventListener('click', () => {
+            if (activeBoxIndex > -1) {
+                boxes.splice(activeBoxIndex, 1);
+                activeBoxIndex = boxes.length > 0 ? boxes.length - 1 : -1;
+                draw();
+            }
+        });
+
+        blurRange.addEventListener('input', (e) => {
+            if (activeBoxIndex > -1) {
+                boxes[activeBoxIndex].blurAmount = parseInt(e.target.value);
+                draw();
+            }
+        });
+
+        function updateSlider() {
+            if (activeBoxIndex > -1) {
+                blurRange.value = boxes[activeBoxIndex].blurAmount;
+                blurRange.disabled = false;
+            } else {
+                blurRange.disabled = true;
+            }
+        }
+
+        // --- 3. Drawing Logic (The Core) ---
+        function draw(exporting = false) {
+            // Clear Canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // 1. Draw Original Image
+            ctx.filter = 'none';
+            ctx.drawImage(img, 0, 0);
+
+            // 2. Draw Blurred Regions
+            boxes.forEach(box => {
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(box.x, box.y, box.w, box.h);
+                ctx.clip();
+                ctx.filter = `blur(${box.blurAmount}px)`;
+                ctx.drawImage(img, 0, 0);
+                ctx.restore();
+            });
+
+            // 3. Draw UI Overlay (L-Corners) if NOT exporting
+            if (!exporting && activeBoxIndex > -1) {
+                drawSelectionUI(boxes[activeBoxIndex]);
+            }
+        }
+
+        function drawSelectionUI(box) {
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([5, 5]);
+            ctx.strokeRect(box.x, box.y, box.w, box.h);
+            ctx.setLineDash([]);
+
+            // Draw Blue Outline slightly offset for visibility
+            ctx.strokeStyle = '#2563eb';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(box.x - 1, box.y - 1, box.w + 2, box.h + 2);
+
+            // Draw "L" Corners and Side Handles
+            drawLCorner(box.x, box.y, 0, 0); // Top Left
+            drawLCorner(box.x + box.w, box.y, 1, 0); // Top Right
+            drawLCorner(box.x + box.w, box.y + box.h, 1, 1); // Bottom Right
+            drawLCorner(box.x, box.y + box.h, 0, 1); // Bottom Left
+            
+            // Mid Handles (optional visual dots)
+            drawDot(box.x + box.w/2, box.y); // Top
+            drawDot(box.x + box.w/2, box.y + box.h); // Bottom
+            drawDot(box.x, box.y + box.h/2); // Left
+            drawDot(box.x + box.w, box.y + box.h/2); // Right
+        }
+
+        function drawLCorner(x, y, isRight, isBottom) {
+            const size = 20;
+            const thick = 4;
+            ctx.fillStyle = '#2563eb';
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 2;
+
+            ctx.beginPath();
+            // Complex drawing to make L shape filled
+            let xDir = isRight ? -1 : 1;
+            let yDir = isBottom ? -1 : 1;
+
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + (size * xDir), y);
+            ctx.stroke();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x, y + (size * yDir));
+            ctx.stroke();
+            
+            // Draw square handle at exact corner for hit testing visual
+            ctx.fillRect(x - 5, y - 5, 10, 10);
+            ctx.strokeRect(x - 5, y - 5, 10, 10);
+        }
+
+        function drawDot(x, y) {
+            ctx.fillStyle = '#fff';
+            ctx.strokeStyle = '#2563eb';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(x, y, 5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+        }
+
+        // --- 4. Mouse Interactions ---
+        function getMousePos(e) {
+            const rect = canvas.getBoundingClientRect();
+            // Account for canvas scaling via CSS
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            return {
+                x: (e.clientX - rect.left) * scaleX,
+                y: (e.clientY - rect.top) * scaleY
+            };
+        }
+
+        function isOverHandle(mx, my, bx, by) {
+            return mx >= bx - 10 && mx <= bx + 10 && my >= by - 10 && my <= by + 10;
+        }
+
+        canvas.addEventListener('mousedown', (e) => {
+            const m = getMousePos(e);
+            
+            // Check handles of active box first
+            if (activeBoxIndex > -1) {
+                const b = boxes[activeBoxIndex];
+                
+                // 8-Point Resize Logic
+                if (isOverHandle(m.x, m.y, b.x, b.y)) { dragAction = 'tl'; isDragging = true; return; }
+                if (isOverHandle(m.x, m.y, b.x + b.w, b.y)) { dragAction = 'tr'; isDragging = true; return; }
+                if (isOverHandle(m.x, m.y, b.x, b.y + b.h)) { dragAction = 'bl'; isDragging = true; return; }
+                if (isOverHandle(m.x, m.y, b.x + b.w, b.y + b.h)) { dragAction = 'br'; isDragging = true; return; }
+                
+                // Check if inside active box for move
+                if (m.x > b.x && m.x < b.x + b.w && m.y > b.y && m.y < b.y + b.h) {
+                    dragAction = 'move';
+                    isDragging = true;
+                    startX = m.x - b.x;
+                    startY = m.y - b.y;
+                    return;
+                }
+            }
+
+            // Check if clicked another box
+            let clickedIndex = -1;
+            for (let i = boxes.length - 1; i >= 0; i--) {
+                const b = boxes[i];
+                if (m.x > b.x && m.x < b.x + b.w && m.y > b.y && m.y < b.y + b.h) {
+                    clickedIndex = i;
+                    break;
+                }
+            }
+
+            if (clickedIndex > -1) {
+                activeBoxIndex = clickedIndex;
+                dragAction = 'move';
+                isDragging = true;
+                const b = boxes[activeBoxIndex];
+                startX = m.x - b.x;
+                startY = m.y - b.y;
+                updateSlider();
+                draw();
+            } else {
+                // Deselect
+                // activeBoxIndex = -1;
+                // updateSlider();
+                // draw();
+            }
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            const m = getMousePos(e);
+            
+            // Cursor change logic
+            if (activeBoxIndex > -1 && !isDragging) {
+                const b = boxes[activeBoxIndex];
+                if (isOverHandle(m.x, m.y, b.x, b.y) || isOverHandle(m.x, m.y, b.x+b.w, b.y+b.h)) canvas.style.cursor = 'nwse-resize';
+                else if (isOverHandle(m.x, m.y, b.x+b.w, b.y) || isOverHandle(m.x, m.y, b.x, b.y+b.h)) canvas.style.cursor = 'nesw-resize';
+                else if (m.x > b.x && m.x < b.x + b.w && m.y > b.y && m.y < b.y + b.h) canvas.style.cursor = 'move';
+                else canvas.style.cursor = 'default';
+            }
+
+            if (!isDragging || activeBoxIndex === -1) return;
+
+            const b = boxes[activeBoxIndex];
+
+            if (dragAction === 'move') {
+                b.x = m.x - startX;
+                b.y = m.y - startY;
+            } 
+            else if (dragAction === 'br') {
+                b.w = m.x - b.x;
+                b.h = m.y - b.y;
+            }
+            else if (dragAction === 'tr') {
+                b.w = m.x - b.x;
+                const oldBottom = b.y + b.h;
+                b.y = m.y;
+                b.h = oldBottom - b.y;
+            }
+            else if (dragAction === 'bl') {
+                const oldRight = b.x + b.w;
+                b.x = m.x;
+                b.w = oldRight - b.x;
+                b.h = m.y - b.y;
+            }
+            else if (dragAction === 'tl') {
+                const oldRight = b.x + b.w;
+                const oldBottom = b.y + b.h;
+                b.x = m.x;
+                b.y = m.y;
+                b.w = oldRight - b.x;
+                b.h = oldBottom - b.y;
+            }
+
+            // Min size check
+            if (b.w < 20) b.w = 20;
+            if (b.h < 20) b.h = 20;
+
+            draw();
+        });
+
+        canvas.addEventListener('mouseup', () => {
+            isDragging = false;
+            dragAction = null;
+        });
+
+        // --- 5. Download ---
+        downloadBtn.addEventListener('click', () => {
+            // Draw without UI
+            draw(true);
+            
+            const link = document.createElement('a');
+            link.download = 'blurred-image.png';
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+
+            // Redraw UI
+            draw(false);
+        });
+
+    </script>
+</body>
+</html>
